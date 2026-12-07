@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = {
   telegramChatId: '',
   pollSeconds: 60,
   notifyDesktop: true,
+  language: 'uk',
 };
 
 function defaults() {

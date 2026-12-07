@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('lookout', {
   addPlayer: call('player:add'),
   removePlayer: call('player:remove'),
   movePlayer: call('player:move'),
+  updatePlayer: call('player:update'),
   setPlayerBm: call('player:setBm'),
   setMyBm: call('me:setBm'),
   setServerManual: call('server:setManual'),

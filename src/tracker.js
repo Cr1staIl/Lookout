@@ -8,9 +8,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SERVER_CACHE_MS = 10 * 60 * 1000;
 
 class Tracker extends EventEmitter {
-  constructor(store) {
+  constructor(store, t) {
     super();
     this.store = store;
+    this.t = t;
     this.timer = null;
     this.running = false;
     this.serverCache = new Map(); // "ip:port" → { at, server }
@@ -101,7 +102,7 @@ class Tracker extends EventEmitter {
       }
     }
     if (me.server?.bmId && me.server.bmId !== prev.server?.bmId && me.inRust) {
-      this.store.addEvent('me', `Ти на сервері: ${me.server.name}`);
+      this.store.addEvent('me', this.t('meServer', { server: me.server.name }));
     }
     this.store.data.me = me;
   }
@@ -123,8 +124,15 @@ class Tracker extends EventEmitter {
         await sleep(700);
       }
 
-      if (st) { p.name = st.name || p.name; p.avatar = st.avatar || p.avatar; }
-      if (!p.name && bm?.name) p.name = bm.name;
+      const newName = (st && st.name) || (!p.name && bm?.name) || p.name;
+      p.nameHistory = p.nameHistory || (p.name ? [{ name: p.name, at: p.addedAt || Date.now() }] : []);
+      if (newName && newName !== p.name) {
+        if (p.name) this.store.addEvent('rename', this.t('rename', { old: p.name, name: newName }));
+        p.nameHistory.unshift({ name: newName, at: Date.now() });
+        p.nameHistory = p.nameHistory.slice(0, 30);
+        p.name = newName;
+      }
+      if (st?.avatar) p.avatar = st.avatar;
 
       const online = !!(st?.inRust || bm?.online);
       let server = bm?.server || null;
@@ -149,16 +157,16 @@ class Tracker extends EventEmitter {
 
       if (online && !prev.online) {
         p.sessions.unshift({ start: now, end: null, server: server?.name || '' });
-        this.notify(group, 'join', `🟢 ${label} зайшов у Rust${server ? ` — ${server.name}` : ''}`);
+        this.notify(group, 'join', this.t('join', { name: label, server: server ? ` — ${server.name}` : '' }));
       } else if (!online && prev.online) {
         if (p.sessions[0] && !p.sessions[0].end) p.sessions[0].end = now;
-        this.notify(group, 'leave', `⚫ ${label} вийшов з гри`);
+        this.notify(group, 'leave', this.t('leave', { name: label }));
       } else if (online && prev.online && server?.bmId && prev.server?.bmId && server.bmId !== prev.server.bmId) {
         if (p.sessions[0] && !p.sessions[0].end) p.sessions[0].end = now;
         p.sessions.unshift({ start: now, end: null, server: server.name });
-        this.notify(group, 'move', `🔁 ${label} перейшов на ${server.name}`);
+        this.notify(group, 'move', this.t('move', { name: label, server: server.name }));
       }
-      p.sessions = p.sessions.slice(0, 200);
+      p.sessions = p.sessions.slice(0, 1000);
       p.status = status;
     }
   }

@@ -7,6 +7,8 @@ const steam = require('./src/steam');
 const bmApi = require('./src/battlemetrics');
 const { Tracker } = require('./src/tracker');
 const { sendTelegram } = require('./src/telegram');
+const { makeT, LANGS } = require('./src/i18n');
+const t = makeT(() => store?.data?.settings?.language || 'uk');
 
 let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch { /* у режимі розробки може бути відсутній */ }
@@ -99,11 +101,11 @@ function steamLogin() {
       try {
         const steamId = await steam.verifyLogin(full, `${base}/auth`);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(LOGIN_PAGE('[ LOOKOUT ]', 'Вхід виконано. Можеш закрити цю вкладку й повернутися в Lookout.'));
+        res.end(LOGIN_PAGE('[ LOOKOUT ]', t('loginDone')));
         resolve(steamId);
       } catch (e) {
         res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(LOGIN_PAGE('Помилка входу', String(e.message).replace(/[<>&]/g, '')));
+        res.end(LOGIN_PAGE(t('loginError'), String(e.message).replace(/[<>&]/g, '')));
         reject(e);
       }
     });
@@ -114,7 +116,7 @@ function steamLogin() {
       loginInProgress.url = url;
       shell.openExternal(url);
     });
-    timer = setTimeout(() => reject(new Error('Час на вхід минув (5 хв). Спробуй ще раз.')), 5 * 60 * 1000);
+    timer = setTimeout(() => reject(new Error(t('loginTimeout'))), 5 * 60 * 1000);
   }).finally(() => {
     clearTimeout(timer);
     setTimeout(() => server.close(), 1000);
@@ -167,25 +169,31 @@ function handle(channel, fn) {
 }
 
 async function addPlayerFromInput(input, groupId) {
-  const parsed = await steam.parsePlayerInput(input, store.data.settings.steamApiKey);
+  let parsed;
+  try {
+    parsed = await steam.parsePlayerInput(input, store.data.settings.steamApiKey);
+  } catch (e) {
+    throw e.code === 'BAD_INPUT' ? new Error(t('badInput')) : e;
+  }
   const d = store.data;
   const exists = d.players.find((p) => (parsed.steamId && p.steamId === parsed.steamId) || (parsed.bmId && p.bmId === parsed.bmId));
   if (exists) {
     exists.groupId = groupId || exists.groupId;
     return exists;
   }
-  const player = { id: uid(), steamId: parsed.steamId || '', bmId: parsed.bmId || '', name: '', avatar: '', groupId: groupId || null, status: null, sessions: [], addedAt: Date.now() };
+  const player = { id: uid(), steamId: parsed.steamId || '', bmId: parsed.bmId || '', name: '', avatar: '', groupId: groupId || null, status: null, sessions: [], nameHistory: [], notes: '', addedAt: Date.now() };
   if (player.steamId) {
     const prof = await steam.profileXml(player.steamId).catch(() => null);
-    if (prof) { player.name = prof.name; player.avatar = prof.avatar; }
+    if (prof) { player.name = prof.name; player.avatar = prof.avatar; player.nameHistory = [{ name: prof.name, at: Date.now() }]; }
     player.bmId = (await bmApi.matchSteamId(player.steamId, d.settings.bmToken)) || '';
   } else if (player.bmId) {
     const st = await bmApi.playerStatus(player.bmId, d.settings.bmToken).catch(() => null);
-    if (!st) throw new Error('Гравця BattleMetrics не знайдено');
+    if (!st) throw new Error(t('bmPlayerNotFound'));
     player.name = st.name;
+    player.nameHistory = [{ name: st.name, at: Date.now() }];
   }
   d.players.push(player);
-  store.addEvent('add', `Додано гравця ${player.name || player.steamId || player.bmId}`);
+  store.addEvent('add', t('added', { name: player.name || player.steamId || player.bmId }));
   setTimeout(() => tracker.tick(), 500);
   return player;
 }
@@ -198,7 +206,7 @@ function registerIpc() {
     const prof = await steam.profileXml(steamId).catch(() => null);
     store.data.account = { steamId, name: prof?.name || steamId, avatar: prof?.avatar || '', bmId: '', since: Date.now() };
     store.data.account.bmId = (await bmApi.matchSteamId(steamId, store.data.settings.bmToken)) || '';
-    store.addEvent('me', `Вхід виконано: ${store.data.account.name}`);
+    store.addEvent('me', t('loggedIn', { name: store.data.account.name }));
     tracker.start();
     return store.data.account;
   });
@@ -216,6 +224,8 @@ function registerIpc() {
     }
     if (patch.pollSeconds) s.pollSeconds = Math.min(600, Math.max(30, Number(patch.pollSeconds) || 60));
     if (typeof patch.notifyDesktop === 'boolean') s.notifyDesktop = patch.notifyDesktop;
+    if (LANGS.includes(patch.language)) s.language = patch.language;
+    if (Object.keys(patch).length === 1 && patch.language) return;
     if (store.data.account && !store.data.account.bmId && s.bmToken) {
       store.data.account.bmId = (await bmApi.matchSteamId(store.data.account.steamId, s.bmToken)) || '';
     }
@@ -224,23 +234,24 @@ function registerIpc() {
 
   handle('telegram:test', async () => {
     const s = store.data.settings;
-    if (!s.telegramToken || !s.telegramChatId) throw new Error('Спершу вкажи токен бота й chat id');
-    await sendTelegram(s.telegramToken, s.telegramChatId, 'Lookout підключено ✅');
+    if (!s.telegramToken || !s.telegramChatId) throw new Error(t('tgSetup'));
+    await sendTelegram(s.telegramToken, s.telegramChatId, t('tgTest'));
   });
 
   handle('group:create', async (name, color) => {
     const n = String(name || '').trim().slice(0, 40);
-    if (!n) throw new Error('Вкажи назву групи');
-    const g = { id: uid(), name: n, color: color || '#9be36f', notify: true };
+    if (!n) throw new Error(t('groupName'));
+    const g = { id: uid(), name: n, color: color || '#9be36f', notify: true, notes: '' };
     store.data.groups.push(g);
     return g;
   });
   handle('group:update', async (id, patch) => {
     const g = store.data.groups.find((x) => x.id === id);
-    if (!g) throw new Error('Групу не знайдено');
+    if (!g) throw new Error(t('groupNotFound'));
     if (typeof patch.name === 'string' && patch.name.trim()) g.name = patch.name.trim().slice(0, 40);
     if (typeof patch.color === 'string') g.color = patch.color;
     if (typeof patch.notify === 'boolean') g.notify = patch.notify;
+    if (typeof patch.notes === 'string') g.notes = patch.notes.slice(0, 2000);
   });
   handle('group:delete', async (id) => {
     store.data.groups = store.data.groups.filter((g) => g.id !== id);
@@ -253,28 +264,33 @@ function registerIpc() {
     const p = store.data.players.find((x) => x.id === id);
     if (p) p.groupId = groupId || null;
   });
+  handle('player:update', async (id, patch) => {
+    const p = store.data.players.find((x) => x.id === id);
+    if (!p) throw new Error(t('playerNotFound'));
+    if (typeof patch.notes === 'string') p.notes = patch.notes.slice(0, 2000);
+  });
   handle('player:setBm', async (id, link) => {
     const p = store.data.players.find((x) => x.id === id);
-    if (!p) throw new Error('Гравця не знайдено');
+    if (!p) throw new Error(t('playerNotFound'));
     const m = /(\d+)\/?$/.exec(String(link).trim());
-    if (!m) throw new Error('Встав посилання на гравця BattleMetrics');
+    if (!m) throw new Error(t('bmLink'));
     p.bmId = m[1];
     setTimeout(() => tracker.tick(), 300);
   });
 
   handle('me:setBm', async (link) => {
     const m = /(\d+)\/?$/.exec(String(link).trim());
-    if (!m || !store.data.account) throw new Error('Встав посилання на свій профіль BattleMetrics');
+    if (!m || !store.data.account) throw new Error(t('bmMyLink'));
     store.data.account.bmId = m[1];
     setTimeout(() => tracker.tick(), 300);
   });
 
   handle('server:setManual', async (link) => {
     const m = /servers\/rust\/(\d+)/.exec(String(link)) || /^(\d+)$/.exec(String(link).trim());
-    if (!m) throw new Error('Встав посилання на сервер з BattleMetrics');
+    if (!m) throw new Error(t('bmServerLink'));
     const server = await bmApi.serverInfo(m[1], store.data.settings.bmToken);
     store.data.me = { ...(store.data.me || {}), server, manual: true };
-    store.addEvent('me', `Сервер вибрано вручну: ${server.name}`);
+    store.addEvent('me', t('manualServer', { server: server.name }));
   });
 
   handle('server:refresh', async () => {
@@ -293,7 +309,7 @@ function registerIpc() {
 
 app.whenReady().then(() => {
   store = new Store(path.join(app.getPath('userData'), 'lookout.json'));
-  tracker = new Tracker(store);
+  tracker = new Tracker(store, t);
   tracker.on('changed', push);
   tracker.on('alert', alert);
   registerIpc();

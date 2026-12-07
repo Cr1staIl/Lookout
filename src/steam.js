@@ -113,7 +113,9 @@ async function parsePlayerInput(input, key) {
     const p = await profileXml(`https://steamcommunity.com/id/${encodeURIComponent(vanity)}`);
     return { steamId: p.steamId };
   }
-  throw new Error('Встав SteamID64, посилання на профіль Steam або BattleMetrics');
+  const err = new Error('BAD_INPUT');
+  err.code = 'BAD_INPUT';
+  throw err;
 }
 
 module.exports = { loginUrl, verifyLogin, profileXml, summaries, parsePlayerInput };
