@@ -205,15 +205,69 @@ header.top nav.tabs, header.top .brand { flex: none; }
 .rpmap svg { font-family: var(--font); pointer-events: none; }
 .rpmap .grid-l { stroke: rgba(0, 0, 0, .35); fill: none; }
 .rpmap .grid-t text { fill: rgba(0, 0, 0, .55); font-weight: 700; }
-.rpmap .grid-t text.edge { fill: #cfe8d0; }
+.rpmap .grid-t text.edge { fill: #eaffdf; paint-order: stroke; stroke: rgba(0, 0, 0, .75); stroke-width: 2.5px; }
 .rpmap .mon { fill: #fff; font-weight: 700; paint-order: stroke; stroke: rgba(0, 0, 0, .7); stroke-width: 3px; }
 .rpmap .tm circle { fill: var(--accent); stroke: #0d130f; stroke-width: 2; }
 .rpmap .tm text { fill: #eaffdf; font-weight: 700; paint-order: stroke; stroke: #0d130f; stroke-width: 3px; }
 .rpmap .tm-off circle { fill: #7f9579; }
 .rpmap .tm-dead circle { fill: var(--red); }
-.rpmap .ev circle { fill: rgba(255, 107, 90, .35); stroke: var(--red); stroke-width: 2; }
+
 .rpmap .ev text { fill: #fff; font-weight: 700; paint-order: stroke; stroke: #000; stroke-width: 3px; }
-.rpmap .ev-cargo circle, .rpmap .ev-ch47 circle { fill: rgba(240, 180, 41, .35); stroke: var(--amber); }
-.rpmap .ev-crate circle { fill: rgba(180, 140, 255, .35); stroke: #b48cff; }
-.rpmap .vm { fill: #5ad6c8; stroke: #0d130f; stroke-width: 1.5; }
-.rpmap .vm-off { fill: #555; stroke: #0d130f; stroke-width: 1.5; }
+
+
+
+
+
+/* ----- іконки, картинки, анімації ----- */
+.ico { flex: none; vertical-align: -3px; }
+nav.tabs button { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+@media (max-width: 1500px) { nav.tabs button:not(.on) .lbl { display: none; } nav.tabs button:not(.on) { padding: 7px 9px; } }
+.live-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgba(155, 227, 111, .7); animation: livepulse 1.8s infinite; }
+nav.tabs button.on .live-dot { background: #0d130f; }
+@keyframes livepulse { 0% { box-shadow: 0 0 0 0 rgba(155, 227, 111, .7); } 70% { box-shadow: 0 0 0 7px rgba(155, 227, 111, 0); } 100% { box-shadow: 0 0 0 0 rgba(155, 227, 111, 0); } }
+
+.radar { position: relative; width: 220px; height: 220px; display: flex; align-items: center; justify-content: center; }
+.radar .logo { position: relative; z-index: 2; animation: glow 3s ease-in-out infinite; }
+.radar .ring { position: absolute; inset: 0; border: 1px solid rgba(155, 227, 111, .35); border-radius: 50%; animation: ring 3s ease-out infinite; }
+.radar .ring.r2 { animation-delay: 1.5s; }
+.radar .sweep { position: absolute; inset: -10px; border-radius: 50%; background: conic-gradient(from 0deg, rgba(57, 255, 106, .22), transparent 25%); animation: spin 4s linear infinite; z-index: 1; }
+@keyframes ring { from { transform: scale(.75); opacity: 1; } to { transform: scale(1.25); opacity: 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes glow { 0%, 100% { box-shadow: 0 0 40px rgba(57, 255, 106, .15); } 50% { box-shadow: 0 0 80px rgba(57, 255, 106, .35); } }
+
+.card { transition: border-color .2s, box-shadow .2s, transform .2s var(--ease); }
+.card:hover { border-color: #2f4a37; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
+.badge.on-c { animation: badgeglow 2.4s ease-in-out infinite; }
+@keyframes badgeglow { 0%, 100% { box-shadow: 0 0 0 rgba(155, 227, 111, 0); } 50% { box-shadow: 0 0 10px rgba(155, 227, 111, .35); } }
+
+.banner { display: block; width: 100%; height: 110px; object-fit: cover; border-radius: 10px; margin-bottom: 14px; border: 1px solid var(--line); animation: enter .4s var(--ease) both; }
+.skeleton { height: 14px; border-radius: 6px; margin-bottom: 8px; background: linear-gradient(90deg, #122018 25%, #1c3023 50%, #122018 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+.skeleton.short { width: 60%; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+.dev-row { gap: 12px; }
+.dev-row.alarming { border-color: var(--red); background: #2a1210; animation: alarm 1s ease-in-out infinite; }
+@keyframes alarm { 0%, 100% { box-shadow: 0 0 0 rgba(255, 107, 90, 0); } 50% { box-shadow: 0 0 18px rgba(255, 107, 90, .45); } }
+
+.heat-pills { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.pill.heat.on { background: var(--amber); border-color: var(--amber); }
+.rpmap-inner img { opacity: 0; transition: opacity .5s var(--ease); }
+.rpmap-inner img.loaded { opacity: 1; }
+.rpmap-inner canvas.heat-layer { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: auto; filter: blur(6px); opacity: 0; transition: opacity .5s var(--ease); mix-blend-mode: screen; pointer-events: none; }
+.rpmap-inner canvas.heat-layer.show { opacity: .9; }
+.heat-legend { position: absolute; left: 14px; bottom: 14px; max-width: 320px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; background: rgba(13, 19, 15, .88); border: 1px solid var(--line2); border-radius: var(--r); font-size: 12px; animation: pop .3s var(--ease); }
+.heat-legend .ramp { height: 8px; border-radius: 999px; background: linear-gradient(90deg, rgb(80, 220, 40), rgb(255, 220, 40), rgb(255, 40, 40)); }
+.rpmap .ev .bg { fill: rgba(13, 19, 15, .85); stroke: var(--red); stroke-width: 2; }
+.rpmap .ev path { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.rpmap .ev .pulse { fill: none; stroke: var(--red); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: evpulse 1.8s ease-out infinite; }
+.rpmap .ev-cargo .bg, .rpmap .ev-ch47 .bg { stroke: var(--amber); }
+.rpmap .ev-cargo .pulse, .rpmap .ev-ch47 .pulse { stroke: var(--amber); }
+.rpmap .ev-crate .bg, .rpmap .ev-crate .pulse { stroke: #b48cff; }
+@keyframes evpulse { from { transform: scale(1); opacity: .9; } to { transform: scale(2.2); opacity: 0; } }
+.rpmap .vm .bg { fill: #0d2a28; stroke: #5ad6c8; stroke-width: 1.5; }
+.rpmap .vm path, .rpmap .vm-off path { fill: none; stroke: #5ad6c8; stroke-width: 2; }
+.rpmap .vm-off .bg { fill: #222; stroke: #666; stroke-width: 1.5; }
+.rpmap .vm-off path { stroke: #888; }
+.rpmap .tm circle { transition: cx .8s var(--ease), cy .8s var(--ease); }
+
+.heat-legend[hidden] { display: none; }

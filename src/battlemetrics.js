@@ -31,6 +31,7 @@ function normServer(s) {
     seed,
     size,
     lastWipe: d.rust_last_wipe || null,
+    headerImage: /^https:\/\//.test(d.rust_headerimage || '') ? d.rust_headerimage : '',
     mapUrl: seed && size ? `https://rustmaps.com/map/${size}_${seed}` : null,
     bmUrl: `https://www.battlemetrics.com/servers/rust/${s.id}`,
     connect: a.ip && a.port ? `client.connect ${a.ip}:${a.port}` : '',

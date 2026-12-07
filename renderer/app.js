@@ -16,6 +16,7 @@ const ui = {
   mapView: { scale: 1, x: 0, y: 0 },
   mapLayers: { grid: true, team: true, events: true, vending: false, monuments: true },
   mapSource: 'auto',
+  heat: null,
   devEdit: null,
 };
 const COLORS = ['#9be36f', '#5ad6c8', '#f0b429', '#ff6b5a', '#b48cff'];
@@ -77,7 +78,7 @@ function langSelect(cls = '') {
 function loginView() {
   return `
   <div class="login"><div class="login-card enter">
-    <img class="logo" src="logo.png" alt="">
+    <div class="radar"><span class="ring r1"></span><span class="ring r2"></span><span class="sweep"></span><img class="logo" src="logo.png" alt=""></div>
     <h1>[ LOOKOUT ]</h1>
     <p>${t('loginTagline')}</p>
     <button class="steam-btn" data-action="login" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('loginWaiting') : t('loginBtn')}</button>
@@ -94,7 +95,7 @@ function headerView() {
   return `
   <header class="top">
     <div class="brand"><img src="logo.png" alt="">[ LOOKOUT ]</div>
-    <nav class="tabs">${TABS.map((id) => `<button class="${ui.tab === id ? 'on' : ''}" data-action="tab" data-id="${id}">${t('tab_' + id)}</button>`).join('')}</nav>
+    <nav class="tabs">${TABS.map((id) => `<button class="${ui.tab === id ? 'on' : ''}" data-action="tab" data-id="${id}" title="${t('tab_' + id)}">${icon(id, 15)}<span class="lbl">${t('tab_' + id)}</span>${id === 'rustplus' && rp().live.status === 'connected' ? '<i class="live-dot"></i>' : ''}</button>`).join('')}</nav>
     <div class="spacer"></div>
     <span class="stat srv" title="${esc(srv?.name || '')}">SRV <b>${esc(srv ? srv.name : '—')}</b></span>
     ${srv ? `<span class="stat">POP <b>${esc(srv.players ?? '?')}/${esc(srv.maxPlayers ?? '?')}</b></span>` : ''}
@@ -138,6 +139,7 @@ function serverCard(srv) {
   }
   return `<div class="card corner">
     <h2 class="h2">${t('yourServer')} ${S.me?.inRust ? `<span class="badge on-c">${t('playingNow')}</span>` : ''}</h2>
+    ${srv.headerImage ? `<img class="banner" src="${esc(srv.headerImage)}" alt="">` : ''}
     <div class="big-name" style="margin-bottom: 14px">${esc(srv.name)}</div>
     <div class="kv">
       <span>${t('online')}</span><span>${esc(srv.players ?? '?')}/${esc(srv.maxPlayers ?? '?')}</span>
@@ -211,12 +213,14 @@ function mapView() {
     ${useRpMap() ? `<span class="stat">${t('size')} <b>${esc(live.info?.mapSize || '—')}</b></span><span class="stat">POP <b>${esc(live.info?.players ?? '?')}/${esc(live.info?.maxPlayers ?? '?')}</b></span>${live.time ? `<span class="stat">⏱ <b>${gameClock(live.time)}</b></span>` : ''}`
       : `<span class="stat">${t('size')} <b>${esc(srv?.size || '—')}</b></span><span class="stat">${t('seed')} <b>${esc(srv?.seed || '—')}</b></span>`}
     <span style="flex:1"></span>
+    ${useRpMap() ? `<span class="heat-pills">${icon('fire', 14, 'amber-c')}${['metal', 'sulfur', 'stone', 'wood'].map((k) => `<button class="pill small heat ${ui.heat === k ? 'on' : ''}" data-action="heat" data-id="${k}">${t('res_' + k)}</button>`).join('')}</span>` : ''}
     ${useRpMap() ? layers : ''}
     ${sourceToggle}
     ${useRpMap() ? `<button class="btn small" data-action="map-reset">${t('mapReset')}</button>` : ''}
     ${!useRpMap() && srv?.mapUrl ? `<button class="btn small" data-action="open" data-url="${esc(srv.mapUrl)}">${t('openBrowser')}</button>` : ''}
   </div>
   <div id="mapAnchor"></div>
+  ${!useRpMap() && rp().registered === false && srv ? `<p class="dim" style="margin-top: 0">${t('heatNeedRp')}</p>` : ''}
   ${!useRpMap() && srv && !srv.mapUrl ? `<div class="card"><p>${t('mapNoSeed')}</p></div>` : ''}`;
 }
 
@@ -276,11 +280,11 @@ function rpOverlay() {
     out += (m.monuments || []).map((mo) => { const n = monName(mo.token); return n ? `<text class="mon" x="${px(mo.x)}" y="${py(mo.y)}" font-size="${11 * z}" text-anchor="middle">${esc(n)}</text>` : ''; }).join('');
   }
   if (ui.mapLayers.vending) {
-    out += live.markers.filter((x) => x.type === 3).map((x) => `<circle cx="${px(x.x)}" cy="${py(x.y)}" r="${4 * z}" class="${x.outOfStock ? 'vm-off' : 'vm'}"><title>${esc(x.name)}</title></circle>`).join('');
+    out += live.markers.filter((x) => x.type === 3).map((x) => `<g class="${x.outOfStock ? 'vm-off' : 'vm'}" transform="translate(${px(x.x)} ${py(x.y)}) scale(${z})"><circle class="bg" r="8"/><path transform="translate(-5 -5) scale(.4167)" d="${LookoutIcons.vending}"/></g>`).join('');
   }
   if (ui.mapLayers.events) {
     const ev = { 4: ['ch47', 'CH47'], 5: ['cargo', 'CARGO'], 6: ['crate', 'CRATE'], 8: ['heli', 'HELI'] };
-    out += live.markers.filter((x) => ev[x.type]).map((x) => `<g class="ev ev-${ev[x.type][0]}"><circle cx="${px(x.x)}" cy="${py(x.y)}" r="${9 * z}"/><text x="${px(x.x) + 12 * z}" y="${py(x.y) + 4 * z}" font-size="${11 * z}">${ev[x.type][1]} ${esc(x.grid)}</text></g>`).join('');
+    out += live.markers.filter((x) => ev[x.type]).map((x) => `<g class="ev ev-${ev[x.type][0]}" transform="translate(${px(x.x)} ${py(x.y)}) scale(${z})"><circle class="pulse" r="14"/><circle class="bg" r="12"/><path transform="translate(-8 -8) scale(.6667)" d="${LookoutIcons[ev[x.type][0]]}"/><text x="16" y="4" font-size="11">${ev[x.type][1]} ${esc(x.grid)}</text></g>`).join('');
   }
   if (ui.mapLayers.team) {
     out += live.team.filter((x) => x.isOnline).map((x) => `<g class="tm ${x.isOnline ? '' : 'tm-off'} ${x.isAlive ? '' : 'tm-dead'}"><circle cx="${px(x.x)}" cy="${py(x.y)}" r="${6 * z}"/><text x="${px(x.x) + 9 * z}" y="${py(x.y) + 4 * z}" font-size="${11 * z}">${esc(x.name)}</text></g>`).join('');
@@ -340,8 +344,9 @@ function rustplusView() {
       const upkeep = d.hasProtection && d.protectionExpiry ? ` · ${t('rpUpkeep')}: ${dur(d.protectionExpiry - Date.now())}` : (d.hasProtection === false && d.capacity ? ` · <span class="red-c">${t('rpNoUpkeep')}</span>` : '');
       ctrl = `<span class="muted">${(d.items || []).length}/${d.capacity || '?'} ${t('rpSlots')} · ${total} ${t('rpPcs')}${upkeep}</span>`;
     }
-    return `<div class="dev-row">
-      <div style="min-width: 0">${ui.devEdit === d.id
+    const ic = icon({ 1: 'switch', 2: 'alarm', 3: 'storage' }[d.type] || 'switch', 18, d.type === 2 && d.value ? 'red-c' : 'muted');
+    return `<div class="dev-row ${d.type === 2 && d.value ? 'alarming' : ''}">${ic}
+      <div style="min-width: 0; flex: 1">${ui.devEdit === d.id
         ? `<div class="row"><input class="input" data-bind="devName" maxlength="40"><button class="btn small primary" data-action="rp-dev-save" data-id="${esc(d.id)}">OK</button></div>`
         : `<b class="ell" style="display: block">${esc(d.name)}</b>`}<span class="dim">${kind} · #${esc(d.entityId)}</span>${d.error ? ` <span class="red-c" title="${esc(d.error)}">⚠</span>` : ''}</div>
       <div class="row">${ctrl}<button class="btn small" data-action="rp-dev-edit" data-id="${esc(d.id)}" aria-label="${t('rename')}">✎</button><button class="btn small danger" data-action="rp-dev-remove" data-id="${esc(d.id)}" aria-label="${t('close')}">✕</button></div>
@@ -355,6 +360,8 @@ function rustplusView() {
   return `<div class="rp-grid">
     <div class="card corner">
       <h2 class="h2">${t('rpServers')}</h2>
+      ${live.info?.headerImage && /^https:\/\//.test(live.info.headerImage) ? `<img class="banner" src="${esc(live.info.headerImage)}" alt="">` : ''}
+      ${live.status === 'connecting' ? '<div class="skeleton"></div><div class="skeleton short"></div>' : ''}
       ${serversHtml}
       <p class="dim" style="margin-top: 10px">${t('rpPairHint')}</p>
       ${live.status === 'error' && live.error ? `<p class="red-c">${esc(live.error)}</p>` : ''}
@@ -741,7 +748,7 @@ async function updateMap() {
     if (!rpm) {
       rpm = document.createElement('div');
       rpm.className = 'rpmap';
-      rpm.innerHTML = '<div class="rpmap-inner"><img alt=""><svg xmlns="http://www.w3.org/2000/svg"></svg></div>';
+      rpm.innerHTML = '<div class="rpmap-inner"><img alt=""><canvas class="heat-layer"></canvas><svg xmlns="http://www.w3.org/2000/svg"></svg></div><div class="heat-legend" hidden></div>';
       host.appendChild(rpm);
       bindMapPanZoom(rpm);
     }
@@ -750,10 +757,19 @@ async function updateMap() {
     const key = `${rp().live.serverId}:${m.width}:${m.height}`;
     if (key !== rpMapKey) {
       rpMapKey = key;
+      heatCache = null;
+      heatPainted = '';
       const url = await api.rpMapImage();
-      if (url) rpm.querySelector('img').src = url;
+      const img = rpm.querySelector('img');
+      if (url) {
+        img.classList.remove('loaded');
+        img.src = url;
+        await img.decode().catch(() => {});
+        img.classList.add('loaded');
+      }
       fitMap(rpm, true);
     }
+    updateHeat(rpm);
     const svg = rpm.querySelector('svg');
     svg.setAttribute('viewBox', `0 0 ${m.width} ${m.height}`);
     svg.innerHTML = rpOverlay();
@@ -764,6 +780,30 @@ async function updateMap() {
     wv.style.display = '';
     if (wv.getAttribute('src') !== rustmapsUrl) wv.setAttribute('src', rustmapsUrl);
   }
+}
+
+let heatCache = null;
+let heatPainted = '';
+function updateHeat(rpm) {
+  const canvas = rpm.querySelector('.heat-layer');
+  const legend = rpm.querySelector('.heat-legend');
+  const img = rpm.querySelector('img');
+  if (!ui.heat || !img.complete || !img.naturalWidth) {
+    canvas.classList.remove('show');
+    legend.hidden = true;
+    heatPainted = '';
+    return;
+  }
+  if (!heatCache) heatCache = LookoutHeat.compute(img);
+  const key = `${rpMapKey}:${ui.heat}`;
+  if (heatPainted !== key) {
+    LookoutHeat.paint(canvas, heatCache[ui.heat]);
+    heatPainted = key;
+    canvas.classList.remove('show');
+    requestAnimationFrame(() => canvas.classList.add('show'));
+  }
+  legend.hidden = false;
+  legend.innerHTML = `<b>${icon('fire', 14, 'amber-c')} ${t('res_' + ui.heat)}</b><span class="ramp"></span><span class="dim">${t('heatLow')} → ${t('heatHigh')}</span><span class="dim">${t('heatNote')}</span>`;
 }
 
 function fitMap(rpm, reset) {
@@ -804,6 +844,9 @@ function bindMapPanZoom(rpm) {
   window.addEventListener('mouseup', () => { drag = null; rpm.classList.remove('dragging'); });
 }
 window.addEventListener('resize', () => S && updateMap());
+
+// Банер, що не завантажився, просто ховаємо
+document.addEventListener('error', (e) => { if (e.target?.classList?.contains('banner')) e.target.remove(); }, true);
 
 // ---------- події ----------
 document.addEventListener('input', (e) => {
@@ -910,6 +953,7 @@ document.addEventListener('click', async (e) => {
     case 'tool': ui.tool = id; ui.animate = true; render(); break;
     case 'genes-calc': render(); break;
     case 'layer': ui.mapLayers[id] = !ui.mapLayers[id]; render(); break;
+    case 'heat': ui.heat = ui.heat === id ? null : id; render(); break;
     case 'map-source': ui.mapSource = id; render(); break;
     case 'map-reset': { const rpm = document.querySelector('.rpmap'); if (rpm) { fitMap(rpm, true); render(); } break; }
     case 'rp-register': await act(api.rpRegister(), t('rpRegistered')); break;
