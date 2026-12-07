@@ -1,7 +1,7 @@
 {
   "name": "lookout",
   "productName": "Lookout",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Lookout — компаньйон для Rust: профіль, сервер, карта, трекер гравців",
   "main": "main.js",
   "author": "Lookout",
@@ -13,7 +13,10 @@
     "release": "electron-builder --win --publish always"
   },
   "dependencies": {
-    "electron-updater": "^6.3.9"
+    "@liamcottle/push-receiver": "github:liamcottle/push-receiver#ecc93a37ca618859eaacae71ec0c0136ce1621f5",
+    "electron-updater": "^6.3.9",
+    "protobufjs": "^7.4.0",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "electron": "^33.2.0",
@@ -29,9 +32,14 @@
     "files": [
       "main.js",
       "preload.js",
+      "preload-rplus.js",
       "src/**/*",
       "renderer/**/*",
       "build/icon.png"
+    ],
+    "asarUnpack": [
+      "src/rustplus/*.proto",
+      "node_modules/@liamcottle/push-receiver/**"
     ],
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],

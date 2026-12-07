@@ -13,9 +13,13 @@ const ui = {
   bmEdit: false,
   tool: 'decay',
   form: {},
+  mapView: { scale: 1, x: 0, y: 0 },
+  mapLayers: { grid: true, team: true, events: true, vending: false, monuments: true },
+  mapSource: 'auto',
+  devEdit: null,
 };
 const COLORS = ['#9be36f', '#5ad6c8', '#f0b429', '#ff6b5a', '#b48cff'];
-const TABS = ['profile', 'map', 'tracker', 'tools', 'log', 'settings'];
+const TABS = ['profile', 'map', 'rustplus', 'tracker', 'tools', 'log', 'settings'];
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -94,7 +98,6 @@ function headerView() {
     <div class="spacer"></div>
     <span class="stat srv" title="${esc(srv?.name || '')}">SRV <b>${esc(srv ? srv.name : '—')}</b></span>
     ${srv ? `<span class="stat">POP <b>${esc(srv.players ?? '?')}/${esc(srv.maxPlayers ?? '?')}</b></span>` : ''}
-    <span class="stat">${t('targets')} <b>${online}/${S.players.length}</b></span>
     <span class="stat ${S.tracker.lastError ? 'red-c' : 'on-c'}" title="${esc(S.tracker.lastError)}">${S.tracker.lastError ? t('linkErr') : '■ LINK OK'}</span>
     ${langSelect('mini')}
     <span class="me-chip"><img src="${safeImg(S.account.avatar)}" alt=""><span>${esc(S.account.name)}</span></span>
@@ -189,20 +192,205 @@ function profileView() {
 }
 
 // ---------- карта ----------
+const rp = () => S.rplus || { registered: false, servers: [], devices: [], live: { status: 'off', team: [], markers: [], chat: [] }, bot: {} };
+const rpMapReady = () => { const l = rp().live; return l.status === 'connected' && l.map && l.map.width; };
+const useRpMap = () => rpMapReady() && ui.mapSource !== 'rustmaps';
+
 function mapView() {
   const srv = S.me?.server;
-  if (!srv) return `<div class="card corner"><p>${t('mapNoServer')}</p></div>`;
+  const live = rp().live;
+  const rpServer = rp().servers.find((x) => x.id === live.serverId);
+  if (!srv && !rpMapReady()) return `<div class="card corner"><p>${t('mapNoServer')}</p><p class="dim">${t('mapRpHint')}</p></div>`;
+  const layers = Object.entries(ui.mapLayers).map(([k, on]) => `<button class="pill small ${on ? 'on' : ''}" data-action="layer" data-id="${k}">${t('layer_' + k)}</button>`).join('');
+  const sourceToggle = rpMapReady() && srv?.mapUrl
+    ? `<button class="pill small ${useRpMap() ? 'on' : ''}" data-action="map-source" data-id="rustplus">RUST+</button><button class="pill small ${!useRpMap() ? 'on' : ''}" data-action="map-source" data-id="rustmaps">RUSTMAPS</button>` : '';
+  const title = useRpMap() ? (rpServer?.name || live.info?.name || '') : (srv?.name || '');
   return `
   <div class="mapbar">
-    <b>${esc(srv.name)}</b>
-    <span class="stat">${t('size')} <b>${esc(srv.size || '—')}</b></span>
-    <span class="stat">${t('seed')} <b>${esc(srv.seed || '—')}</b></span>
+    <b class="ell" style="max-width: 360px">${esc(title)}</b>
+    ${useRpMap() ? `<span class="stat">${t('size')} <b>${esc(live.info?.mapSize || '—')}</b></span><span class="stat">POP <b>${esc(live.info?.players ?? '?')}/${esc(live.info?.maxPlayers ?? '?')}</b></span>${live.time ? `<span class="stat">⏱ <b>${gameClock(live.time)}</b></span>` : ''}`
+      : `<span class="stat">${t('size')} <b>${esc(srv?.size || '—')}</b></span><span class="stat">${t('seed')} <b>${esc(srv?.seed || '—')}</b></span>`}
     <span style="flex:1"></span>
-    ${srv.mapUrl ? `<button class="btn small" data-action="open" data-url="${esc(srv.mapUrl)}">${t('openBrowser')}</button>` : ''}
-    ${srv.connect ? `<button class="btn small" data-action="copy" data-text="${esc(srv.connect)}">${t('copyConnect')}</button>` : ''}
+    ${useRpMap() ? layers : ''}
+    ${sourceToggle}
+    ${useRpMap() ? `<button class="btn small" data-action="map-reset">${t('mapReset')}</button>` : ''}
+    ${!useRpMap() && srv?.mapUrl ? `<button class="btn small" data-action="open" data-url="${esc(srv.mapUrl)}">${t('openBrowser')}</button>` : ''}
   </div>
   <div id="mapAnchor"></div>
-  ${srv.mapUrl ? '' : `<div class="card"><p>${t('mapNoSeed')}</p></div>`}`;
+  ${!useRpMap() && srv && !srv.mapUrl ? `<div class="card"><p>${t('mapNoSeed')}</p></div>` : ''}`;
+}
+
+function gameClock(tm) {
+  const h = Math.floor(tm.time);
+  return `${h}:${String(Math.floor((tm.time - h) * 60)).padStart(2, '0')}`;
+}
+
+const MON_NAMES = {
+  airfield_display_name: 'Airfield', bandit_camp: 'Bandit Camp', dome_monument_name: 'The Dome', harbor_display_name: 'Harbor', harbor_2_display_name: 'Harbor',
+  junkyard_display_name: 'Junkyard', large_oil_rig: 'Large Oil Rig', oil_rig_small: 'Small Oil Rig', launchsite: 'Launch Site', lighthouse_display_name: 'Lighthouse',
+  military_tunnels_display_name: 'Military Tunnels', outpost: 'Outpost', power_plant_display_name: 'Power Plant', satellite_dish_display_name: 'Satellite Dish',
+  sewer_display_name: 'Sewer Branch', train_yard_display_name: 'Train Yard', water_treatment_plant_display_name: 'Water Treatment', excavator: 'Excavator',
+  fishing_village_display_name: 'Fishing Village', large_fishing_village_display_name: 'Fishing Village', gas_station: 'Oxum\'s', supermarket: 'Supermarket',
+  mining_outpost_display_name: 'Mining Outpost', stables_a: 'Ranch', stables_b: 'Barn', swamp_c: 'Abandoned Cabins', underwater_lab: 'Underwater Lab', arctic_base_a: 'Arctic Base',
+  missile_silo_monument: 'Missile Silo', ferryterminal: 'Ferry Terminal',
+};
+function monName(token) {
+  if (/train_tunnel|dungeon|mining_quarry/.test(token)) return '';
+  return MON_NAMES[token] || token.replace(/_display_name|_monument|_name/g, '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+// Шари поверх карти Rust+ (у координатах зображення)
+function rpOverlay() {
+  const { live } = rp();
+  const m = live.map;
+  const size = live.info?.mapSize || m.mapSize;
+  if (!size) return '';
+  const W = m.width; const H = m.height; const mg = m.oceanMargin;
+  const k = (W - 2 * mg) / size;
+  const px = (x) => mg + x * k;
+  const py = (y) => H - (mg + y * k);
+  const base = Number(document.querySelector('.rpmap')?.dataset.base) || 1;
+  const z = 1 / (base * ui.mapView.scale);
+  let out = '';
+  if (ui.mapLayers.grid) {
+    const cell = 146.28571428571428;
+    const n = Math.ceil(size / cell);
+    let lines = '';
+    let labels = '';
+    for (let i = 0; i <= n; i++) {
+      const p = Math.min(size, i * cell);
+      lines += `M${px(p)} ${py(0)}V${py(size)}M${px(0)} ${py(size - p)}H${px(size)}`;
+    }
+    const cellPx = cell * k * base * ui.mapView.scale;
+    if (cellPx >= 30) {
+      for (let c = 0; c < n; c++) for (let r = 0; r < n; r++) {
+        labels += `<text x="${px(c * cell) + 2 * z}" y="${py(size - r * cell) + 10 * z}" font-size="${9 * z}">${colLabel(c)}${r}</text>`;
+      }
+    } else {
+      for (let c = 0; c < n; c++) labels += `<text x="${px(c * cell + cell / 2)}" y="${py(size) - 4 * z}" font-size="${9 * z}" text-anchor="middle" class="edge">${colLabel(c)}</text>`;
+      for (let r = 0; r < n; r++) labels += `<text x="${px(0) - 4 * z}" y="${py(size - r * cell - cell / 2) + 3 * z}" font-size="${9 * z}" text-anchor="end" class="edge">${r}</text>`;
+    }
+    out += `<path d="${lines}" class="grid-l" stroke-width="${0.6 * z}"/><g class="grid-t">${labels}</g>`;
+  }
+  if (ui.mapLayers.monuments) {
+    out += (m.monuments || []).map((mo) => { const n = monName(mo.token); return n ? `<text class="mon" x="${px(mo.x)}" y="${py(mo.y)}" font-size="${11 * z}" text-anchor="middle">${esc(n)}</text>` : ''; }).join('');
+  }
+  if (ui.mapLayers.vending) {
+    out += live.markers.filter((x) => x.type === 3).map((x) => `<circle cx="${px(x.x)}" cy="${py(x.y)}" r="${4 * z}" class="${x.outOfStock ? 'vm-off' : 'vm'}"><title>${esc(x.name)}</title></circle>`).join('');
+  }
+  if (ui.mapLayers.events) {
+    const ev = { 4: ['ch47', 'CH47'], 5: ['cargo', 'CARGO'], 6: ['crate', 'CRATE'], 8: ['heli', 'HELI'] };
+    out += live.markers.filter((x) => ev[x.type]).map((x) => `<g class="ev ev-${ev[x.type][0]}"><circle cx="${px(x.x)}" cy="${py(x.y)}" r="${9 * z}"/><text x="${px(x.x) + 12 * z}" y="${py(x.y) + 4 * z}" font-size="${11 * z}">${ev[x.type][1]} ${esc(x.grid)}</text></g>`).join('');
+  }
+  if (ui.mapLayers.team) {
+    out += live.team.filter((x) => x.isOnline).map((x) => `<g class="tm ${x.isOnline ? '' : 'tm-off'} ${x.isAlive ? '' : 'tm-dead'}"><circle cx="${px(x.x)}" cy="${py(x.y)}" r="${6 * z}"/><text x="${px(x.x) + 9 * z}" y="${py(x.y) + 4 * z}" font-size="${11 * z}">${esc(x.name)}</text></g>`).join('');
+  }
+  return out;
+}
+function colLabel(i) {
+  let s = '';
+  i += 1;
+  while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); }
+  return s;
+}
+
+// ---------- Rust+ ----------
+function rustplusView() {
+  const R = rp();
+  if (!R.registered) {
+    return `<div class="grid2">
+      <div class="card corner" style="display: flex; flex-direction: column; gap: 14px">
+        <h2 class="h2">// RUST+</h2>
+        <p>${t('rpIntro')}</p>
+        <ol class="steps">
+          <li>${t('rpStep1')}</li>
+          <li>${t('rpStep2')}</li>
+          <li>${t('rpStep3')}</li>
+        </ol>
+        <button class="btn primary" data-action="rp-register" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('rpWaiting') : t('rpConnectBtn')}</button>
+        <p class="dim">${t('rpSafe')}</p>
+      </div>
+      <div class="card">
+        <h2 class="h2">${t('rpWhatTitle')}</h2>
+        <ul class="feat">${['rpF1', 'rpF2', 'rpF3', 'rpF4', 'rpF5'].map((k) => `<li>${t(k)}</li>`).join('')}</ul>
+      </div>
+    </div>`;
+  }
+  const live = R.live;
+  const active = R.servers.find((x) => x.id === live.serverId);
+  const statusCls = { connected: 'on-c', connecting: 'amber-c', error: 'red-c', off: 'off-c' }[live.status] || 'off-c';
+  const statusTxt = t('rpStatus_' + live.status);
+  const devices = R.devices.filter((d) => d.serverId === live.serverId);
+
+  const serversHtml = R.servers.length ? R.servers.map((s) => `<div class="srv-row ${s.id === live.serverId ? 'on' : ''}">
+      <div style="min-width: 0"><b class="ell" style="display: block">${esc(s.name)}</b><span class="dim">${esc(s.ip)}:${esc(s.port)}</span></div>
+      <div class="row">${s.id === live.serverId ? `<span class="badge ${statusCls}">${statusTxt}</span>` : `<button class="btn small" data-action="rp-connect" data-id="${esc(s.id)}">${t('rpConnect')}</button>`}
+      <button class="btn small danger" data-action="rp-remove-server" data-id="${esc(s.id)}" aria-label="${t('close')}">✕</button></div>
+    </div>`).join('') : `<p class="muted">${t('rpNoServers')}</p>`;
+
+  const teamHtml = live.team.length ? live.team.map((m) => `<div class="srow team-row"><span class="${m.isOnline ? 'on-c' : 'off-c'}">●</span><b class="ell">${esc(m.name)}${m.leader ? ' ★' : ''}</b><span class="muted">${m.isOnline ? (m.isAlive ? esc(m.grid) : `<span class="red-c">${t('rpDead')}</span>`) : t('offline')}</span></div>`).join('') : `<p class="dim">${t('rpNoTeam')}</p>`;
+
+  const devHtml = devices.length ? devices.map((d) => {
+    const kind = { 1: t('rpSwitch'), 2: t('rpAlarmDev'), 3: t('rpStorage') }[d.type] || '?';
+    let ctrl = '';
+    if (d.type === 1) ctrl = `<button class="toggle ${d.value ? 'on' : ''}" data-action="rp-switch" data-id="${esc(d.id)}" data-value="${d.value ? '0' : '1'}" aria-label="${kind}"><span></span></button>`;
+    if (d.type === 2) ctrl = `<span class="${d.value ? 'red-c' : 'muted'}">${d.value ? t('rpTriggered') : (d.lastTriggered ? t('rpLast', { t: ago(d.lastTriggered) }) : t('rpQuiet'))}</span>`;
+    if (d.type === 3) {
+      const total = (d.items || []).reduce((a, i) => a + i.quantity, 0);
+      const upkeep = d.hasProtection && d.protectionExpiry ? ` · ${t('rpUpkeep')}: ${dur(d.protectionExpiry - Date.now())}` : (d.hasProtection === false && d.capacity ? ` · <span class="red-c">${t('rpNoUpkeep')}</span>` : '');
+      ctrl = `<span class="muted">${(d.items || []).length}/${d.capacity || '?'} ${t('rpSlots')} · ${total} ${t('rpPcs')}${upkeep}</span>`;
+    }
+    return `<div class="dev-row">
+      <div style="min-width: 0">${ui.devEdit === d.id
+        ? `<div class="row"><input class="input" data-bind="devName" maxlength="40"><button class="btn small primary" data-action="rp-dev-save" data-id="${esc(d.id)}">OK</button></div>`
+        : `<b class="ell" style="display: block">${esc(d.name)}</b>`}<span class="dim">${kind} · #${esc(d.entityId)}</span>${d.error ? ` <span class="red-c" title="${esc(d.error)}">⚠</span>` : ''}</div>
+      <div class="row">${ctrl}<button class="btn small" data-action="rp-dev-edit" data-id="${esc(d.id)}" aria-label="${t('rename')}">✎</button><button class="btn small danger" data-action="rp-dev-remove" data-id="${esc(d.id)}" aria-label="${t('close')}">✕</button></div>
+    </div>`;
+  }).join('') : `<p class="dim">${t('rpNoDevices')}</p>`;
+
+  const chatHtml = live.chat.slice(-30).map((c) => `<div class="chat-msg"><time>${esc(new Date(c.time).toLocaleTimeString(LOCALE[lang()], { hour: '2-digit', minute: '2-digit' }))}</time><b>${esc(c.name)}</b><span>${esc(c.message)}</span></div>`).join('') || `<p class="dim">${t('rpNoChat')}</p>`;
+  const b = R.bot || {};
+  const tog = (k, label) => `<label class="row"><input type="checkbox" data-action="rp-bot" data-key="${k}" ${b[k] ? 'checked' : ''}> ${label}</label>`;
+
+  return `<div class="rp-grid">
+    <div class="card corner">
+      <h2 class="h2">${t('rpServers')}</h2>
+      ${serversHtml}
+      <p class="dim" style="margin-top: 10px">${t('rpPairHint')}</p>
+      ${live.status === 'error' && live.error ? `<p class="red-c">${esc(live.error)}</p>` : ''}
+      ${active && live.info ? `<div class="kv" style="margin-top: 12px"><span>${t('online')}</span><span>${esc(live.info.players)}/${esc(live.info.maxPlayers)}${live.info.queuedPlayers ? ` (+${esc(live.info.queuedPlayers)})` : ''}</span><span>${t('rpGameTime')}</span><span>${live.time ? gameClock(live.time) : '—'}</span><span>${t('size')}</span><span>${esc(live.info.mapSize)}</span></div>` : ''}
+    </div>
+    <div class="card">
+      <h2 class="h2">${t('rpTeam')} · ${live.team.filter((m) => m.isOnline).length}/${live.team.length}</h2>
+      ${teamHtml}
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 12px"><h2 class="h2" style="margin: 0">${t('rpDevices')}</h2><button class="btn small" data-action="rp-refresh-dev">⟳</button></div>
+      ${devHtml}
+      <p class="dim" style="margin-top: 10px">${t('rpDevHint')}</p>
+    </div>
+    <div class="card chat-card">
+      <h2 class="h2">${t('rpChat')}</h2>
+      <div class="chat">${chatHtml}</div>
+      <div class="row" style="margin-top: 10px"><input class="input" style="flex:1" data-bind="chatMsg" maxlength="128" placeholder="${t('rpChatPh')}"><button class="btn primary" data-action="rp-chat">${t('rpSend')}</button></div>
+    </div>
+    <div class="card">
+      <h2 class="h2">${t('rpBot')}</h2>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        ${tog('enabled', t('rpBotOn'))}
+        ${tog('announceEvents', t('rpBotEvents'))}
+        ${tog('announceTeam', t('rpBotTeam'))}
+        ${tog('announceTracker', t('rpBotTracker'))}
+        <label class="row">${t('rpPrefix')} <input class="input" style="width: 60px" maxlength="3" data-bind="botPrefix" placeholder="${esc(b.prefix || '!')}"><button class="btn small" data-action="rp-prefix">OK</button></label>
+      </div>
+      <p class="dim" style="margin-top: 10px">${t('rpCmds', { p: esc(b.prefix || '!') })}</p>
+    </div>
+    <div class="card">
+      <h2 class="h2">${t('rpAccount')}</h2>
+      <p class="muted">${t('rpLinked', { t: R.registeredAt ? clock(R.registeredAt) : '—' })}</p>
+      <div class="row"><button class="btn small" data-action="rp-register">${t('rpRelink')}</button><button class="btn small danger" data-action="rp-unregister">${t('rpUnlink')}</button></div>
+    </div>
+  </div>`;
 }
 
 // ---------- трекер ----------
@@ -447,8 +635,8 @@ function toolsView() {
 // ---------- журнал ----------
 function eventsList(events) {
   if (!events.length) return `<p class="muted">${t('noEvents')}</p>`;
-  const cls = { join: 'on-c', leave: 'off-c', move: 'amber-c', me: 'on-c', add: 'muted', rename: 'amber-c' };
-  const tag = { join: 'JOIN', leave: 'LEAVE', move: 'MOVE', me: 'ME', add: 'ADD', rename: 'NICK' };
+  const cls = { join: 'on-c', leave: 'off-c', move: 'amber-c', me: 'on-c', add: 'muted', rename: 'amber-c', alarm: 'red-c', event: 'amber-c', team: 'on-c', rplus: 'muted' };
+  const tag = { join: 'JOIN', leave: 'LEAVE', move: 'MOVE', me: 'ME', add: 'ADD', rename: 'NICK', alarm: 'RAID', event: 'EVENT', team: 'TEAM', rplus: 'RUST+' };
   return `<div class="log">${events.map((e) => `<div><time>${esc(clock(e.at))}</time><b class="${cls[e.type] || ''}" style="width: 52px">${tag[e.type] || 'INFO'}</b><span>${esc(e.text)}</span></div>`).join('')}</div>`;
 }
 
@@ -471,6 +659,7 @@ function settingsView() {
       ${f('telegramChatId', 'Telegram chat id', s.telegramChatId || t('notSet'), t('chatIdHint'))}
       <label class="field">${t('pollLabel')}<input class="input" type="number" min="30" max="600" data-bind="set_pollSeconds" placeholder="${esc(s.pollSeconds)}"></label>
       <label class="row"><input type="checkbox" data-bind="set_notifyDesktop" ${s.notifyDesktop ? 'checked' : ''}> ${t('notifyWin')}</label>
+      <label class="row"><input type="checkbox" data-bind="set_notifyEvents" ${s.notifyEvents ? 'checked' : ''}> ${t('notifyEvents')}</label>
       <div class="row">
         <button class="btn primary" data-action="save-settings">${t('save')}</button>
         <button class="btn" data-action="test-telegram">${t('testTg')}</button>
@@ -511,7 +700,7 @@ function render() {
     $('#mapHost').hidden = true;
     return;
   }
-  const views = { profile: profileView, map: mapView, tracker: trackerView, tools: toolsView, log: logView, settings: settingsView };
+  const views = { profile: profileView, map: mapView, rustplus: rustplusView, tracker: trackerView, tools: toolsView, log: logView, settings: settingsView };
   app.innerHTML = `${headerView()}<main id="content"><div class="view ${ui.animate ? 'enter' : ''}">${views[ui.tab]()}</div></main>`;
   ui.animate = false;
   ui.animDetail = false;
@@ -534,18 +723,85 @@ function switchTab(id) {
   render();
 }
 
-// Вбудована карта живе окремо від перерисовки, щоб не перезавантажуватись.
-function updateMap() {
+// Карта живе окремо від перерисовки, щоб не перезавантажуватись.
+let rpMapKey = '';
+async function updateMap() {
   const host = $('#mapHost');
-  const url = S.me?.server?.mapUrl;
   const anchor = $('#mapAnchor');
-  if (ui.tab !== 'map' || !url || !anchor) { host.hidden = true; host.classList.remove('show'); return; }
+  const rustmapsUrl = S.me?.server?.mapUrl;
+  if (ui.tab !== 'map' || !anchor || (!useRpMap() && !rustmapsUrl)) { host.hidden = true; host.classList.remove('show'); return; }
   host.style.top = `${anchor.getBoundingClientRect().top}px`;
   host.hidden = false;
   requestAnimationFrame(() => host.classList.add('show'));
+
   let wv = host.querySelector('webview');
-  if (!wv) { wv = document.createElement('webview'); host.appendChild(wv); }
-  if (wv.getAttribute('src') !== url) wv.setAttribute('src', url);
+  let rpm = host.querySelector('.rpmap');
+  if (useRpMap()) {
+    if (wv) wv.style.display = 'none';
+    if (!rpm) {
+      rpm = document.createElement('div');
+      rpm.className = 'rpmap';
+      rpm.innerHTML = '<div class="rpmap-inner"><img alt=""><svg xmlns="http://www.w3.org/2000/svg"></svg></div>';
+      host.appendChild(rpm);
+      bindMapPanZoom(rpm);
+    }
+    rpm.style.display = '';
+    const m = rp().live.map;
+    const key = `${rp().live.serverId}:${m.width}:${m.height}`;
+    if (key !== rpMapKey) {
+      rpMapKey = key;
+      const url = await api.rpMapImage();
+      if (url) rpm.querySelector('img').src = url;
+      fitMap(rpm, true);
+    }
+    const svg = rpm.querySelector('svg');
+    svg.setAttribute('viewBox', `0 0 ${m.width} ${m.height}`);
+    svg.innerHTML = rpOverlay();
+    applyMapTransform(rpm);
+  } else {
+    if (rpm) rpm.style.display = 'none';
+    if (!wv) { wv = document.createElement('webview'); host.appendChild(wv); }
+    wv.style.display = '';
+    if (wv.getAttribute('src') !== rustmapsUrl) wv.setAttribute('src', rustmapsUrl);
+  }
+}
+
+function fitMap(rpm, reset) {
+  const m = rp().live.map;
+  if (!m) return;
+  const box = rpm.getBoundingClientRect();
+  const base = Math.min(box.width / m.width, box.height / m.height) || 1;
+  rpm.dataset.base = base;
+  if (reset) ui.mapView = { scale: 1, x: (box.width - m.width * base) / 2, y: (box.height - m.height * base) / 2 };
+}
+
+function applyMapTransform(rpm) {
+  const m = rp().live.map;
+  const base = Number(rpm.dataset.base) || 1;
+  const inner = rpm.querySelector('.rpmap-inner');
+  inner.style.width = `${m.width}px`;
+  inner.style.height = `${m.height}px`;
+  inner.style.transform = `translate(${ui.mapView.x}px, ${ui.mapView.y}px) scale(${base * ui.mapView.scale})`;
+}
+
+function bindMapPanZoom(rpm) {
+  let drag = null;
+  rpm.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const box = rpm.getBoundingClientRect();
+    const mx = e.clientX - box.left;
+    const my = e.clientY - box.top;
+    const old = ui.mapView.scale;
+    const next = Math.min(12, Math.max(1, old * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+    ui.mapView.x = mx - ((mx - ui.mapView.x) * next) / old;
+    ui.mapView.y = my - ((my - ui.mapView.y) * next) / old;
+    ui.mapView.scale = next;
+    rpm.querySelector('svg').innerHTML = rpOverlay();
+    applyMapTransform(rpm);
+  }, { passive: false });
+  rpm.addEventListener('mousedown', (e) => { drag = { x: e.clientX - ui.mapView.x, y: e.clientY - ui.mapView.y }; rpm.classList.add('dragging'); });
+  window.addEventListener('mousemove', (e) => { if (!drag) return; ui.mapView.x = e.clientX - drag.x; ui.mapView.y = e.clientY - drag.y; applyMapTransform(rpm); });
+  window.addEventListener('mouseup', () => { drag = null; rpm.classList.remove('dragging'); });
 }
 window.addEventListener('resize', () => S && updateMap());
 
@@ -565,6 +821,7 @@ document.addEventListener('change', async (e) => {
   if (a === 'move') await act(api.movePlayer(el.dataset.id, el.value));
   if (a === 'group-notify') await act(api.updateGroup(ui.group, { notify: el.checked }));
   if (a === 'lang') { await act(api.saveSettings({ language: el.value })); }
+  if (a === 'rp-bot') await act(api.rpBot({ [el.dataset.key]: el.checked }));
   if (a === 'rerender' || a === 'rerender-later') render();
 });
 
@@ -572,7 +829,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ui.player) { ui.player = null; render(); return; }
   if (e.key !== 'Enter' || e.target.tagName === 'TEXTAREA') return;
   const k = e.target.dataset?.bind;
-  const map = { addPlayer: 'add-player', newGroup: 'create-group', manualServer: 'set-server', myBm: 'set-my-bm', bmLink: 'bm-save', groupRename: 'rename-group-save' };
+  const map = { chatMsg: 'rp-chat', addPlayer: 'add-player', newGroup: 'create-group', manualServer: 'set-server', myBm: 'set-my-bm', bmLink: 'bm-save', groupRename: 'rename-group-save' };
   const btn = map[k] && document.querySelector(`[data-action="${map[k]}"]`);
   if (btn) btn.click();
 });
@@ -652,9 +909,35 @@ document.addEventListener('click', async (e) => {
     case 'clear-log': await act(api.clearEvents()); break;
     case 'tool': ui.tool = id; ui.animate = true; render(); break;
     case 'genes-calc': render(); break;
+    case 'layer': ui.mapLayers[id] = !ui.mapLayers[id]; render(); break;
+    case 'map-source': ui.mapSource = id; render(); break;
+    case 'map-reset': { const rpm = document.querySelector('.rpmap'); if (rpm) { fitMap(rpm, true); render(); } break; }
+    case 'rp-register': await act(api.rpRegister(), t('rpRegistered')); break;
+    case 'rp-unregister': {
+      if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.textContent = t('sureDelete'); return; }
+      await act(api.rpUnregister());
+      break;
+    }
+    case 'rp-connect': await act(api.rpConnect(id)); break;
+    case 'rp-remove-server': {
+      if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.textContent = t('sureDelete'); return; }
+      await act(api.rpRemoveServer(id));
+      break;
+    }
+    case 'rp-switch': await act(api.rpSwitch(id, el.dataset.value === '1')); break;
+    case 'rp-dev-edit': ui.devEdit = ui.devEdit === id ? null : id; ui.form.devName = rp().devices.find((d) => d.id === id)?.name || ''; render(); break;
+    case 'rp-dev-save': { const r = await act(api.rpRenameDevice(id, ui.form.devName)); if (r.ok) { ui.devEdit = null; render(); } break; }
+    case 'rp-dev-remove': {
+      if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.textContent = '?'; return; }
+      await act(api.rpRemoveDevice(id));
+      break;
+    }
+    case 'rp-refresh-dev': await act(api.rpRefreshDevices()); break;
+    case 'rp-chat': { const r = await act(api.rpChat(ui.form.chatMsg || '')); if (r.ok) { ui.form.chatMsg = ''; render(); } break; }
+    case 'rp-prefix': await act(api.rpBot({ prefix: ui.form.botPrefix || '!' }), t('saved')); ui.form.botPrefix = ''; break;
     case 'save-settings': {
       const patch = {};
-      for (const k of ['steamApiKey', 'bmToken', 'telegramToken', 'telegramChatId', 'pollSeconds', 'notifyDesktop']) {
+      for (const k of ['steamApiKey', 'bmToken', 'telegramToken', 'telegramChatId', 'pollSeconds', 'notifyDesktop', 'notifyEvents']) {
         if (`set_${k}` in ui.form) patch[k] = ui.form[`set_${k}`];
       }
       const r = await act(api.saveSettings(patch), t('settingsSaved'));

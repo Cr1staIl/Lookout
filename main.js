@@ -8,6 +8,7 @@ const bmApi = require('./src/battlemetrics');
 const { Tracker } = require('./src/tracker');
 const { sendTelegram } = require('./src/telegram');
 const { makeT, LANGS } = require('./src/i18n');
+const { RustPlusManager } = require('./src/rustplus/manager');
 const t = makeT(() => store?.data?.settings?.language || 'uk');
 
 let autoUpdater = null;
@@ -16,6 +17,7 @@ try { ({ autoUpdater } = require('electron-updater')); } catch { /* у режи�
 let win = null;
 let store = null;
 let tracker = null;
+let rplus = null;
 let updateState = { status: 'idle', version: null, percent: 0, error: '' };
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -35,6 +37,7 @@ function publicState() {
     tracker: { running: tracker?.running || false, lastError: tracker?.lastError || '' },
     update: updateState,
     version: app.getVersion(),
+    rplus: rplus ? rplus.publicState() : null,
   };
 }
 
@@ -146,12 +149,62 @@ function setupUpdates() {
 }
 
 // ---------- Сповіщення ----------
-async function alert(text) {
+const recentAlerts = new Map();
+async function alert(text, opts = {}) {
+  const now = Date.now();
+  for (const [k, at] of recentAlerts) if (now - at > 30000) recentAlerts.delete(k);
+  if (recentAlerts.has(text)) return;
+  recentAlerts.set(text, now);
   const s = store.data.settings;
+  if (opts.quiet && !(s.notifyEvents)) return;
   if (s.notifyDesktop && Notification.isSupported()) {
-    new Notification({ title: 'Lookout', body: text, icon: path.join(__dirname, 'build', 'icon.png') }).show();
+    new Notification({ title: opts.alarm ? t('rpRaidTitle') : 'Lookout', body: text, icon: path.join(__dirname, 'build', 'icon.png'), urgency: opts.alarm ? 'critical' : 'normal', silent: false }).show();
   }
+  if (opts.alarm && win && !win.isDestroyed()) win.flashFrame(true);
   sendTelegram(s.telegramToken, s.telegramChatId, `Lookout: ${text}`).catch(() => {});
+}
+
+// Вхід на сайті Rust Companion (Facepunch) для підключення Rust+
+const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+function rustCompanionLogin() {
+  return new Promise((resolve, reject) => {
+    const w = new BrowserWindow({
+      width: 860,
+      height: 760,
+      parent: win,
+      title: 'Rust+',
+      autoHideMenuBar: true,
+      backgroundColor: '#171a21',
+      webPreferences: { preload: path.join(__dirname, 'preload-rplus.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, partition: 'persist:rustplus' },
+    });
+    w.webContents.setUserAgent(CHROME_UA);
+    w.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https:\/\/(companion-rust\.facepunch\.com|steamcommunity\.com|store\.steampowered\.com)\//.test(url)) {
+        w.loadURL(url);
+      }
+      return { action: 'deny' };
+    });
+    let done = false;
+    const onAuth = (event, message) => {
+      if (event.sender !== w.webContents) return;
+      try {
+        const data = JSON.parse(message);
+        if (!data.Token) return;
+        done = true;
+        ipcMain.removeListener('rplus-auth', onAuth);
+        resolve(data.Token);
+        w.close();
+      } catch { /* інші повідомлення сайту ігноруємо */ }
+    };
+    ipcMain.on('rplus-auth', onAuth);
+    const timer = setTimeout(() => { if (!done) w.close(); }, 10 * 60 * 1000);
+    w.on('closed', () => {
+      clearTimeout(timer);
+      ipcMain.removeListener('rplus-auth', onAuth);
+      if (!done) reject(new Error(t('rpLoginClosed')));
+    });
+    w.loadURL('https://companion-rust.facepunch.com/login');
+  });
 }
 
 // ---------- IPC ----------
@@ -208,6 +261,7 @@ function registerIpc() {
     store.data.account.bmId = (await bmApi.matchSteamId(steamId, store.data.settings.bmToken)) || '';
     store.addEvent('me', t('loggedIn', { name: store.data.account.name }));
     tracker.start();
+    rplus.start();
     return store.data.account;
   });
 
@@ -224,6 +278,7 @@ function registerIpc() {
     }
     if (patch.pollSeconds) s.pollSeconds = Math.min(600, Math.max(30, Number(patch.pollSeconds) || 60));
     if (typeof patch.notifyDesktop === 'boolean') s.notifyDesktop = patch.notifyDesktop;
+    if (typeof patch.notifyEvents === 'boolean') s.notifyEvents = patch.notifyEvents;
     if (LANGS.includes(patch.language)) s.language = patch.language;
     if (Object.keys(patch).length === 1 && patch.language) return;
     if (store.data.account && !store.data.account.bmId && s.bmToken) {
@@ -301,6 +356,23 @@ function registerIpc() {
   handle('tracker:refresh', async () => { await tracker.tick(); });
   handle('events:clear', async () => { store.data.events = []; });
 
+  handle('rplus:register', async () => { await rplus.register(rustCompanionLogin); });
+  handle('rplus:unregister', async () => { rplus.unregister(); });
+  handle('rplus:connect', async (serverId) => { await rplus.connect(serverId); });
+  handle('rplus:removeServer', async (id) => { rplus.removeServer(id); });
+  handle('rplus:switch', async (id, value) => { await rplus.setSwitch(id, value); });
+  handle('rplus:renameDevice', async (id, name) => { rplus.renameDevice(id, String(name || '')); });
+  handle('rplus:removeDevice', async (id) => { rplus.removeDevice(id); });
+  handle('rplus:refreshDevices', async () => {
+    const sid = rplus.live.serverId;
+    for (const d of rplus.cfg.devices.filter((x) => x.serverId === sid)) {
+      try { await rplus.refreshDevice(d); } catch (e) { d.error = String(e.message || e); }
+    }
+  });
+  handle('rplus:chat', async (text) => { await rplus.sendChat(text); });
+  handle('rplus:bot', async (patch) => { rplus.updateBot(patch || {}); });
+  ipcMain.handle('rplus:mapImage', () => rplus.mapImage());
+
   ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
   ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text)); });
   ipcMain.handle('update:check', () => { if (autoUpdater && app.isPackaged) autoUpdater.checkForUpdates().catch(() => {}); return publicState().update; });
@@ -311,11 +383,16 @@ app.whenReady().then(() => {
   store = new Store(path.join(app.getPath('userData'), 'lookout.json'));
   tracker = new Tracker(store, t);
   tracker.on('changed', push);
-  tracker.on('alert', alert);
+  tracker.on('alert', (text) => { alert(text); rplus.announceTracker(text); });
+  rplus = new RustPlusManager(store, t, app.getPath('userData'));
+  rplus.on('changed', () => { store.save(); push(); });
+  rplus.on('alert', (text, opts) => alert(text, opts));
   registerIpc();
   createWindow();
   setupUpdates();
-  if (store.data.account) tracker.start();
+  if (store.data.account) { tracker.start(); rplus.start(); }
 });
+
+app.on('before-quit', () => { try { rplus?.stop(); } catch { /* закриваємось */ } });
 
 app.on('window-all-closed', () => app.quit());
