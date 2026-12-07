@@ -50,7 +50,8 @@
     "publish": {
       "provider": "github",
       "owner": "Cr1staIl",
-      "repo": "Lookout"
+      "repo": "Lookout",
+      "releaseType": "release"
     }
   }
 }
