@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs><filter id="n" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur in="SourceGraphic" stdDeviation="7" result="a"/><feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="a"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+<rect width="512" height="512" rx="0" fill="#000"/>
+<g filter="url(#n)" stroke="#39ff6a" stroke-linejoin="miter" stroke-linecap="round" fill="none">
+<path d="M48 258L150 186L256 158L362 186L464 254L362 326L256 354L150 326Z" stroke-width="7"/>
+<path d="M150 186L92 150L118 196" stroke-width="6"/>
+<path d="M362 326L420 362L394 316" stroke-width="6"/>
+<path d="M200 140L256 118L312 140" stroke-width="5"/>
+<path d="M200 372L256 394L312 372" stroke-width="5"/>
+<circle cx="256" cy="256" r="76" stroke-width="5"/>
+<g fill="#39ff6a" stroke="none"><path d="M264.5 271.9L294.8 309.4A66 66 0 0 1 233.4 318.0L247.5 271.9A18 18 0 0 0 264.5 271.9Z"/><path d="M238.0 255.4L190.4 262.9A66 66 0 0 1 213.6 205.4L246.5 240.7A18 18 0 0 0 238.0 255.4Z"/><path d="M265.5 240.7L282.8 195.7A66 66 0 0 1 321.0 244.5L274.0 255.4A18 18 0 0 0 265.5 240.7Z"/><circle cx="256" cy="256" r="10"/></g>
+</g></svg>

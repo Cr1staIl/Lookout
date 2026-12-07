@@ -1,0 +1,288 @@
+// Lookout — головний процес Electron.
+// Застосунок працює окремим вікном і НЕ чіпає файли чи процес гри.
+const { app, BrowserWindow, ipcMain, Notification, shell, clipboard } = require('electron');
+const path = require('path');
+const { Store, uid } = require('./src/store');
+const steam = require('./src/steam');
+const bmApi = require('./src/battlemetrics');
+const { Tracker } = require('./src/tracker');
+const { sendTelegram } = require('./src/telegram');
+
+let autoUpdater = null;
+try { ({ autoUpdater } = require('electron-updater')); } catch { /* у режимі розробки може бути відсутній */ }
+
+let win = null;
+let store = null;
+let tracker = null;
+let updateState = { status: 'idle', version: null, percent: 0, error: '' };
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.setAppUserModelId('app.lookout.desktop');
+
+function publicState() {
+  const d = store.data;
+  return {
+    account: d.account,
+    me: d.me,
+    settings: { ...d.settings, steamApiKey: d.settings.steamApiKey ? '••••' + d.settings.steamApiKey.slice(-4) : '', bmToken: d.settings.bmToken ? '••••' + d.settings.bmToken.slice(-4) : '', telegramToken: d.settings.telegramToken ? '••••' : '' },
+    hasKeys: { steam: !!d.settings.steamApiKey, bm: !!d.settings.bmToken, telegram: !!(d.settings.telegramToken && d.settings.telegramChatId) },
+    groups: d.groups,
+    players: d.players,
+    events: d.events.slice(0, 150),
+    tracker: { running: tracker?.running || false, lastError: tracker?.lastError || '' },
+    update: updateState,
+    version: app.getVersion(),
+  };
+}
+
+function push() {
+  if (win && !win.isDestroyed()) win.webContents.send('state', publicState());
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 1040,
+    minHeight: 680,
+    backgroundColor: '#0d130f',
+    title: 'Lookout',
+    icon: path.join(__dirname, 'build', 'icon.png'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webviewTag: true,
+    },
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Зовнішні посилання — у браузері
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  // Вбудована карта: дозволяємо лише rustmaps.com, без доступу до Node
+  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    if (!/^https:\/\/(www\.)?rustmaps\.com\//.test(params.src)) event.preventDefault();
+  });
+}
+
+// ---------- Вхід через Steam ----------
+function steamLogin() {
+  return new Promise((resolve, reject) => {
+    const authWin = new BrowserWindow({
+      width: 820,
+      height: 720,
+      parent: win,
+      modal: true,
+      title: 'Вхід через Steam',
+      autoHideMenuBar: true,
+      backgroundColor: '#171a21',
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, partition: 'steam-login' },
+    });
+    let done = false;
+    const handle = async (event, url) => {
+      if (!url.startsWith(steam.RETURN_TO)) return;
+      event.preventDefault();
+      done = true;
+      try {
+        const steamId = await steam.verifyLogin(url);
+        resolve(steamId);
+      } catch (e) {
+        reject(e);
+      } finally {
+        authWin.close();
+      }
+    };
+    authWin.webContents.on('will-redirect', handle);
+    authWin.webContents.on('will-navigate', handle);
+    authWin.on('closed', () => { if (!done) reject(new Error('Вікно входу закрито')); });
+    authWin.loadURL(steam.loginUrl());
+  });
+}
+
+// ---------- Оновлення ----------
+function setupUpdates() {
+  if (!autoUpdater || !app.isPackaged) {
+    updateState = { status: 'dev', version: null, percent: 0, error: '' };
+    return;
+  }
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('checking-for-update', () => { updateState = { ...updateState, status: 'checking', error: '' }; push(); });
+  autoUpdater.on('update-available', (info) => { updateState = { status: 'downloading', version: info.version, percent: 0, error: '' }; push(); });
+  autoUpdater.on('update-not-available', () => { updateState = { status: 'latest', version: null, percent: 0, error: '' }; push(); });
+  autoUpdater.on('download-progress', (p) => { updateState = { ...updateState, status: 'downloading', percent: Math.round(p.percent) }; push(); });
+  autoUpdater.on('update-downloaded', (info) => { updateState = { status: 'ready', version: info.version, percent: 100, error: '' }; push(); });
+  autoUpdater.on('error', (e) => { updateState = { ...updateState, status: 'error', error: String(e?.message || e) }; push(); });
+  autoUpdater.checkForUpdates().catch(() => {});
+  setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 6 * 60 * 60 * 1000);
+}
+
+// ---------- Сповіщення ----------
+async function alert(text) {
+  const s = store.data.settings;
+  if (s.notifyDesktop && Notification.isSupported()) {
+    new Notification({ title: 'Lookout', body: text, icon: path.join(__dirname, 'build', 'icon.png') }).show();
+  }
+  sendTelegram(s.telegramToken, s.telegramChatId, `Lookout: ${text}`).catch(() => {});
+}
+
+// ---------- IPC ----------
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    try {
+      const result = await fn(...args);
+      store.save();
+      push();
+      return { ok: true, result };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  });
+}
+
+async function addPlayerFromInput(input, groupId) {
+  const parsed = await steam.parsePlayerInput(input, store.data.settings.steamApiKey);
+  const d = store.data;
+  const exists = d.players.find((p) => (parsed.steamId && p.steamId === parsed.steamId) || (parsed.bmId && p.bmId === parsed.bmId));
+  if (exists) {
+    exists.groupId = groupId || exists.groupId;
+    return exists;
+  }
+  const player = { id: uid(), steamId: parsed.steamId || '', bmId: parsed.bmId || '', name: '', avatar: '', groupId: groupId || null, status: null, sessions: [], addedAt: Date.now() };
+  if (player.steamId) {
+    const prof = await steam.profileXml(player.steamId).catch(() => null);
+    if (prof) { player.name = prof.name; player.avatar = prof.avatar; }
+    player.bmId = (await bmApi.matchSteamId(player.steamId, d.settings.bmToken)) || '';
+  } else if (player.bmId) {
+    const st = await bmApi.playerStatus(player.bmId, d.settings.bmToken).catch(() => null);
+    if (!st) throw new Error('Гравця BattleMetrics не знайдено');
+    player.name = st.name;
+  }
+  d.players.push(player);
+  store.addEvent('add', `Додано гравця ${player.name || player.steamId || player.bmId}`);
+  setTimeout(() => tracker.tick(), 500);
+  return player;
+}
+
+function registerIpc() {
+  ipcMain.handle('state:get', () => publicState());
+
+  handle('auth:login', async () => {
+    const steamId = await steamLogin();
+    const prof = await steam.profileXml(steamId).catch(() => null);
+    store.data.account = { steamId, name: prof?.name || steamId, avatar: prof?.avatar || '', bmId: '', since: Date.now() };
+    store.data.account.bmId = (await bmApi.matchSteamId(steamId, store.data.settings.bmToken)) || '';
+    store.addEvent('me', `Вхід виконано: ${store.data.account.name}`);
+    tracker.start();
+    return store.data.account;
+  });
+
+  handle('auth:logout', async () => {
+    tracker.stop();
+    store.data.account = null;
+    store.data.me = null;
+  });
+
+  handle('settings:save', async (patch) => {
+    const s = store.data.settings;
+    for (const k of ['steamApiKey', 'bmToken', 'telegramToken', 'telegramChatId']) {
+      if (typeof patch[k] === 'string' && !patch[k].startsWith('••••')) s[k] = patch[k].trim();
+    }
+    if (patch.pollSeconds) s.pollSeconds = Math.min(600, Math.max(30, Number(patch.pollSeconds) || 60));
+    if (typeof patch.notifyDesktop === 'boolean') s.notifyDesktop = patch.notifyDesktop;
+    if (store.data.account && !store.data.account.bmId && s.bmToken) {
+      store.data.account.bmId = (await bmApi.matchSteamId(store.data.account.steamId, s.bmToken)) || '';
+    }
+    tracker.start();
+  });
+
+  handle('telegram:test', async () => {
+    const s = store.data.settings;
+    if (!s.telegramToken || !s.telegramChatId) throw new Error('Спершу вкажи токен бота й chat id');
+    await sendTelegram(s.telegramToken, s.telegramChatId, 'Lookout підключено ✅');
+  });
+
+  handle('group:create', async (name, color) => {
+    const n = String(name || '').trim().slice(0, 40);
+    if (!n) throw new Error('Вкажи назву групи');
+    const g = { id: uid(), name: n, color: color || '#9be36f', notify: true };
+    store.data.groups.push(g);
+    return g;
+  });
+  handle('group:update', async (id, patch) => {
+    const g = store.data.groups.find((x) => x.id === id);
+    if (!g) throw new Error('Групу не знайдено');
+    if (typeof patch.name === 'string' && patch.name.trim()) g.name = patch.name.trim().slice(0, 40);
+    if (typeof patch.color === 'string') g.color = patch.color;
+    if (typeof patch.notify === 'boolean') g.notify = patch.notify;
+  });
+  handle('group:delete', async (id) => {
+    store.data.groups = store.data.groups.filter((g) => g.id !== id);
+    for (const p of store.data.players) if (p.groupId === id) p.groupId = null;
+  });
+
+  handle('player:add', addPlayerFromInput);
+  handle('player:remove', async (id) => { store.data.players = store.data.players.filter((p) => p.id !== id); });
+  handle('player:move', async (id, groupId) => {
+    const p = store.data.players.find((x) => x.id === id);
+    if (p) p.groupId = groupId || null;
+  });
+  handle('player:setBm', async (id, link) => {
+    const p = store.data.players.find((x) => x.id === id);
+    if (!p) throw new Error('Гравця не знайдено');
+    const m = /(\d+)\/?$/.exec(String(link).trim());
+    if (!m) throw new Error('Встав посилання на гравця BattleMetrics');
+    p.bmId = m[1];
+    setTimeout(() => tracker.tick(), 300);
+  });
+
+  handle('me:setBm', async (link) => {
+    const m = /(\d+)\/?$/.exec(String(link).trim());
+    if (!m || !store.data.account) throw new Error('Встав посилання на свій профіль BattleMetrics');
+    store.data.account.bmId = m[1];
+    setTimeout(() => tracker.tick(), 300);
+  });
+
+  handle('server:setManual', async (link) => {
+    const m = /servers\/rust\/(\d+)/.exec(String(link)) || /^(\d+)$/.exec(String(link).trim());
+    if (!m) throw new Error('Встав посилання на сервер з BattleMetrics');
+    const server = await bmApi.serverInfo(m[1], store.data.settings.bmToken);
+    store.data.me = { ...(store.data.me || {}), server, manual: true };
+    store.addEvent('me', `Сервер вибрано вручну: ${server.name}`);
+  });
+
+  handle('server:refresh', async () => {
+    const id = store.data.me?.server?.bmId;
+    if (id) store.data.me.server = await bmApi.serverInfo(id, store.data.settings.bmToken);
+  });
+
+  handle('tracker:refresh', async () => { await tracker.tick(); });
+  handle('events:clear', async () => { store.data.events = []; });
+
+  ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
+  ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text)); });
+  ipcMain.handle('update:check', () => { if (autoUpdater && app.isPackaged) autoUpdater.checkForUpdates().catch(() => {}); return publicState().update; });
+  ipcMain.handle('update:install', () => { if (autoUpdater && updateState.status === 'ready') autoUpdater.quitAndInstall(); });
+}
+
+app.whenReady().then(() => {
+  store = new Store(path.join(app.getPath('userData'), 'lookout.json'));
+  tracker = new Tracker(store);
+  tracker.on('changed', push);
+  tracker.on('alert', alert);
+  registerIpc();
+  createWindow();
+  setupUpdates();
+  if (store.data.account) tracker.start();
+});
+
+app.on('window-all-closed', () => app.quit());

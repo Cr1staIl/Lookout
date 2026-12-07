@@ -1,0 +1,56 @@
+{
+  "name": "lookout",
+  "productName": "Lookout",
+  "version": "0.1.0",
+  "description": "Lookout — компаньйон для Rust: профіль, сервер, карта, трекер гравців",
+  "main": "main.js",
+  "author": "Lookout",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.lookout.desktop",
+    "productName": "Lookout",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "build/icon.png"
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.png",
+      "artifactName": "Lookout-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lookout",
+      "uninstallDisplayName": "Lookout"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Cr1staIl",
+      "repo": "Lookout"
+    }
+  }
+}
