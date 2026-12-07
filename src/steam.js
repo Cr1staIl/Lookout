@@ -2,16 +2,14 @@
 // Нічого не читає з гри — лише відкриті сторінки та API Steam.
 
 const OPENID = 'https://steamcommunity.com/openid/login';
-const RETURN_TO = 'http://localhost/lookout/auth';
-const REALM = 'http://localhost/';
 const RUST_APP_ID = '252490';
 
-function loginUrl() {
+function loginUrl(returnTo, realm) {
   const p = new URLSearchParams({
     'openid.ns': 'http://specs.openid.net/auth/2.0',
     'openid.mode': 'checkid_setup',
-    'openid.return_to': RETURN_TO,
-    'openid.realm': REALM,
+    'openid.return_to': returnTo,
+    'openid.realm': realm,
     'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
     'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select',
   });
@@ -19,11 +17,11 @@ function loginUrl() {
 }
 
 // Перевіряє відповідь Steam (check_authentication) і повертає SteamID64.
-async function verifyLogin(url) {
+async function verifyLogin(url, returnTo) {
   const params = new URL(url).searchParams;
   if (params.get('openid.mode') !== 'id_res') throw new Error('Вхід скасовано');
   if (params.get('openid.op_endpoint') !== OPENID) throw new Error('Невідомий сервер входу');
-  if (params.get('openid.return_to') !== RETURN_TO) throw new Error('Невірна адреса повернення');
+  if (params.get('openid.return_to') !== returnTo) throw new Error('Невірна адреса повернення');
 
   const check = new URLSearchParams(params);
   check.set('openid.mode', 'check_authentication');
@@ -118,4 +116,4 @@ async function parsePlayerInput(input, key) {
   throw new Error('Встав SteamID64, посилання на профіль Steam або BattleMetrics');
 }
 
-module.exports = { loginUrl, verifyLogin, profileXml, summaries, parsePlayerInput, RETURN_TO };
+module.exports = { loginUrl, verifyLogin, profileXml, summaries, parsePlayerInput };

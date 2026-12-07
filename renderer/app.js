@@ -15,7 +15,7 @@ const TABS = [['profile', 'ПРОФІЛЬ'], ['map', 'КАРТА'], ['tracker', 
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const safeImg = (url) => (/^https:\/\//.test(url || '') ? esc(url) : 'logo.svg');
+const safeImg = (url) => (/^https:\/\//.test(url || '') ? esc(url) : 'logo.png');
 
 function dur(ms) {
   if (!ms || ms < 0) return '—';
@@ -54,11 +54,12 @@ async function act(promise, okMsg) {
 function loginView() {
   return `
   <div class="login"><div class="login-card">
-    <img class="logo" src="logo.svg" alt="">
+    <img class="logo" src="logo.png" alt="">
     <h1>[ LOOKOUT ]</h1>
     <p>Профіль, твій сервер і його карта, трекер гравців і сповіщення — в одному вікні.</p>
-    <button class="steam-btn" data-action="login" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'ЧЕКАЮ STEAM…' : 'УВІЙТИ ЧЕРЕЗ STEAM'}</button>
-    <p class="dim">Вхід через офіційну сторінку Steam. Lookout не бачить твій пароль і не чіпає гру та її файли.</p>
+    <button class="steam-btn" data-action="login" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'ЧЕКАЮ ВХОДУ В БРАУЗЕРІ…' : 'УВІЙТИ ЧЕРЕЗ STEAM'}</button>
+    <p class="dim">${ui.busy ? 'Увійди в Steam у браузері, що відкрився, і натисни «Sign In». Потім повернись сюди.' : 'Відкриється офіційна сторінка Steam у твоєму браузері. Lookout не бачить твій пароль і не чіпає гру та її файли.'}</p>
+    ${ui.busy ? '<button class="btn small" data-action="login">ВІДКРИТИ БРАУЗЕР ЩЕ РАЗ</button>' : ''}
   </div></div>`;
 }
 
@@ -67,7 +68,7 @@ function headerView() {
   const online = S.players.filter((p) => p.status?.online).length;
   return `
   <header class="top">
-    <div class="brand"><img src="logo.svg" alt="">[ LOOKOUT ]</div>
+    <div class="brand"><img src="logo.png" alt="">[ LOOKOUT ]</div>
     <nav class="tabs">${TABS.map(([id, label]) => `<button class="${ui.tab === id ? 'on' : ''}" data-action="tab" data-id="${id}">${label}</button>`).join('')}</nav>
     <div class="spacer"></div>
     <span class="stat srv" title="${esc(srv?.name || '')}">SRV <b>${esc(srv ? srv.name : '—')}</b></span>

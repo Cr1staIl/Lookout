@@ -75,37 +75,54 @@ function createWindow() {
 }
 
 // ---------- Вхід через Steam ----------
+// Вхід відкривається у твоєму звичайному браузері (там Steam зазвичай уже залогінений,
+// працює Steam Guard і QR-код). Steam повертає тебе на тимчасову локальну адресу
+// 127.0.0.1, Lookout перевіряє відповідь у Steam і закриває цю адресу.
+const LOGIN_PAGE = (title, text) => `<!doctype html><meta charset="utf-8"><title>Lookout</title>
+<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0d130f;color:#d3e6cf;font:16px Consolas,monospace">
+<div style="text-align:center"><h1 style="color:#9be36f;letter-spacing:4px">${title}</h1><p>${text}</p></div></body>`;
+
+let loginInProgress = null;
 function steamLogin() {
-  return new Promise((resolve, reject) => {
-    const authWin = new BrowserWindow({
-      width: 820,
-      height: 720,
-      parent: win,
-      modal: true,
-      title: 'Вхід через Steam',
-      autoHideMenuBar: true,
-      backgroundColor: '#171a21',
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, partition: 'steam-login' },
-    });
-    let done = false;
-    const handle = async (event, url) => {
-      if (!url.startsWith(steam.RETURN_TO)) return;
-      event.preventDefault();
-      done = true;
+  if (loginInProgress) {
+    shell.openExternal(loginInProgress.url);
+    return loginInProgress.promise;
+  }
+  const http = require('http');
+  let server;
+  let timer;
+  const promise = new Promise((resolve, reject) => {
+    server = http.createServer(async (req, res) => {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const full = base + req.url;
+      if (!req.url.startsWith('/auth')) { res.writeHead(404); res.end(); return; }
       try {
-        const steamId = await steam.verifyLogin(url);
+        const steamId = await steam.verifyLogin(full, `${base}/auth`);
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(LOGIN_PAGE('[ LOOKOUT ]', 'Вхід виконано. Можеш закрити цю вкладку й повернутися в Lookout.'));
         resolve(steamId);
       } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(LOGIN_PAGE('Помилка входу', String(e.message).replace(/[<>&]/g, '')));
         reject(e);
-      } finally {
-        authWin.close();
       }
-    };
-    authWin.webContents.on('will-redirect', handle);
-    authWin.webContents.on('will-navigate', handle);
-    authWin.on('closed', () => { if (!done) reject(new Error('Вікно входу закрито')); });
-    authWin.loadURL(steam.loginUrl());
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const url = steam.loginUrl(`${base}/auth`, `${base}/`);
+      loginInProgress.url = url;
+      shell.openExternal(url);
+    });
+    timer = setTimeout(() => reject(new Error('Час на вхід минув (5 хв). Спробуй ще раз.')), 5 * 60 * 1000);
+  }).finally(() => {
+    clearTimeout(timer);
+    setTimeout(() => server.close(), 1000);
+    loginInProgress = null;
+    if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); }
   });
+  loginInProgress = { promise, url: '' };
+  return promise;
 }
 
 // ---------- Оновлення ----------
